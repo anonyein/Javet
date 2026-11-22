@@ -5,6 +5,7 @@ concurrency:
   cancel-in-progress: true
 
 on:
+  push: 
   workflow_dispatch:
 
 env:
@@ -15,6 +16,7 @@ env:
 jobs:
   build_javet_lib:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - android_arch: arm64
@@ -46,9 +48,14 @@ jobs:
     - name: Checkout the code
       uses: actions/checkout@v5
 
+    - name: Apply await_deep patch (cpp + java)
+      working-directory: ${{ env.ROOT }}/Javet
+      run: python3 scripts/python/patch_await_deep.py
+
     - name: Setup Ubuntu
       run: |
-        sudo apt-get install -y execstack gcc-multilib g++-multilib
+        sudo apt-get update
+        sudo apt-get install -y gcc-multilib g++-multilib
 
     - name: Setup Python
       uses: actions/setup-python@v6
@@ -80,9 +87,8 @@ jobs:
     - name: Build Node.js
       run: |
         cd ${{ env.ROOT }}
-        git clone https://github.com/nodejs/node.git
+        git clone --depth 1 --branch v${{ env.JAVET_NODE_VERSION }} https://github.com/nodejs/node.git
         cd node
-        git checkout v${{ env.JAVET_NODE_VERSION }}
         deno --allow-all ${{ env.ROOT }}/Javet/scripts/deno/patch_node_build.ts -p ./ --os android ${{ matrix.i18n_flag }}
         ./android-configure ${{ steps.setup-ndk.outputs.ndk-path }} 24 ${{ matrix.android_arch }}
         make -j4
@@ -177,6 +183,10 @@ jobs:
       with:
         name: javet-android-node-x86_64-${{ env.JAVET_VERSION }}-non-i18n
         path: android/javet-android/src/main/jniLibs/x86_64
+
+    - name: Apply await_deep patch (cpp + java)
+      working-directory: ${{ env.ROOT }}/Javet
+      run: python3 scripts/python/patch_await_deep.py
 
     - name: Build the Artifact
       run: |
