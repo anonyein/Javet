@@ -108,6 +108,8 @@ interface Patch {
   readonly os: readonly OS[];
   /** Restrict the patch to the i18n build (true) or the non-i18n one (false). */
   readonly i18n?: boolean;
+  /** Upstream text indicating that this patch is no longer needed. */
+  readonly superseded?: string;
   readonly replacements: readonly Replacement[];
 }
 
@@ -220,6 +222,9 @@ os.environ['CXX_host'] = shutil.which("g++")
  * rustc needs no linker on top of this: node_crates is a staticlib, so it
  * archives its objects instead of linking them, and none of the vendored crates
  * compiles C. Only the Rust standard library for the triple is required.
+ * Node.js v26.14.0 passes this triple to cargo_rust_target_target and detects
+ * cargo_rust_target_host itself. Its crates.gyp builds separate archives for
+ * the host and target toolsets, so the legacy crates.gyp patch is skipped.
  */
 const ANDROID_CONFIGURE_PY_CARGO_RUST_TARGET: Patch = {
   file: "configure.py",
@@ -269,11 +274,14 @@ const ANDROID_CONFIGURE_PY_CARGO_RUST_TARGET: Patch = {
  * usual target_conditions form would leave the reference unresolved in
  * mksnapshot. A conditions block nested inside variables lands the value in
  * time for both link_settings and the action.
+ *
+ * Node.js v26.14.0 implements this upstream with cargo_cross_target_flags.
  */
 const ANDROID_CRATES_GYP_TOOLSET: Patch = {
   file: "deps/crates/crates.gyp",
   reason: "Build node_crates per toolset so that the host tools keep a native archive",
   os: [OS.Android],
+  superseded: "'cargo_cross_target_flags': ['--target', '<(cargo_rust_target_<(_toolset))']",
   replacements: [
     {
       from: `        ['cargo_rust_target!=""', {
@@ -609,6 +617,12 @@ class PatchNodeBuild {
     } catch (_error) {
       console.error(`ERROR: Failed to read ${filePath}.`);
       ++this.failed;
+      return;
+    }
+
+    if (patch.superseded && content.includes(patch.superseded)) {
+      console.warn(`WARN: Skipped ${patch.file} because upstream already implements it.`);
+      ++this.skipped;
       return;
     }
 
