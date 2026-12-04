@@ -51,14 +51,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     file(GLOB_RECURSE nodeCratesLibraries ${nodeReleaseDir}/obj/global_intermediate/node_crates.lib)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
     # Android is always cross compiled, so Node.js builds node_crates twice into
-    # the same shared intermediate directory: once natively for the host toolset
-    # that mksnapshot links against, and once for the Android triple. Only the
-    # latter can be linked here, and the host one is the copy without a triple
-    # directory, so drop it. The glob is sorted, so leaving it in would pick the
-    # host archive for x86_64 alone (release sorts before x86_64-linux-android)
-    # while every other CPU arch kept working.
+    # the shared intermediate directory: once for the host tools and once for
+    # Android. Exclude both the legacy native path and the explicit host path
+    # introduced in Node.js v26.14.0 before selecting the target archive.
     file(GLOB_RECURSE nodeCratesLibraries ${nodeReleaseDir}/obj/gen/libnode_crates.a)
-    list(FILTER nodeCratesLibraries EXCLUDE REGEX "/obj/gen/release/")
+    list(FILTER nodeCratesLibraries EXCLUDE REGEX "/obj/gen/(release/|cargo/host/)")
 else()
     file(GLOB_RECURSE nodeCratesLibraries ${nodeReleaseDir}/obj/gen/libnode_crates.a)
 endif()
@@ -86,6 +83,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     list(APPEND importLibraries libffi libnode libuv)
 else()
     list(APPEND importLibraries ffi node uv)
+endif()
+# node_text_start
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if (CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "x86_64")
+        list(APPEND importLibraries node_text_start)
+    endif()
 endif()
 # zlib
 if(CMAKE_SYSTEM_NAME STREQUAL "Android")

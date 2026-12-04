@@ -111,9 +111,19 @@ namespace Javet {
             INCREASE_COUNTER(Javet::Monitor::CounterType::DeleteWeakCallbackReference);
         }
 
+        template <typename T>
+        V8LocalValue GetCallbackData(const T& info) noexcept {
+#ifdef ENABLE_NODE
+            return info.Data();
+#else
+            // Javet callback payloads are JavaScript values (BigInt or Array).
+            return info.DataV2().template As<v8::Value>();
+#endif
+        }
+
         void JavetFunctionCallback(const v8::FunctionCallbackInfo<v8::Value>& info) noexcept {
             auto javetCallbackContextReference = reinterpret_cast<JavetCallbackContextReference*>(
-                info.Data().As<v8::BigInt>()->Int64Value());
+                GetCallbackData(info).As<v8::BigInt>()->Int64Value());
             javetCallbackContextReference->CallFunction(info);
         }
 
@@ -204,7 +214,7 @@ namespace Javet {
             V8LocalName propertyName,
             const v8::PropertyCallbackInfo<v8::Value>& info) noexcept {
             auto javetCallbackContextReference = reinterpret_cast<JavetCallbackContextReference*>(
-                info.Data().As<v8::Array>()->Get(info.GetIsolate()->GetCurrentContext(), 0).ToLocalChecked().As<v8::BigInt>()->Int64Value());
+                GetCallbackData(info).As<v8::Array>()->Get(info.GetIsolate()->GetCurrentContext(), 0).ToLocalChecked().As<v8::BigInt>()->Int64Value());
             javetCallbackContextReference->CallPropertyGetter(propertyName, info);
         }
 
@@ -217,7 +227,7 @@ namespace Javet {
             const v8::PropertyCallbackInfo<v8::Boolean>& info) noexcept {
 #endif
             reinterpret_cast<Javet::Callback::JavetCallbackContextReference*>(
-                info.Data().As<v8::Array>()->Get(info.GetIsolate()->GetCurrentContext(), 1).ToLocalChecked().As<v8::BigInt>()->Int64Value())
+                GetCallbackData(info).As<v8::Array>()->Get(info.GetIsolate()->GetCurrentContext(), 1).ToLocalChecked().As<v8::BigInt>()->Int64Value())
                 ->CallPropertySetter(propertyName, propertyValue, info);
         }
 
