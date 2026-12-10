@@ -69,7 +69,7 @@ jobs:
             rust_target: x86_64-linux-android
 
     name: Build Javet ${{ matrix.android_arch }} ${{ matrix.i18n_name }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       # ---------- 释放磁盘空间 ----------
@@ -201,7 +201,7 @@ jobs:
   build_javet_aar:
     needs: [build_javet_lib]
     name: Build Javet AAR
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       # ---------- 修正：保留 Android SDK ----------
