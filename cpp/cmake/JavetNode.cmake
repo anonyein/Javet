@@ -50,12 +50,12 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     file(GLOB_RECURSE nodeCratesLibraries ${nodeReleaseDir}/obj/global_intermediate/node_crates.lib)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
-    # Each ABI has its own output tree. cargo/host contains the archive for mksnapshot.
-    file(GLOB nodeCratesLibraries "${nodeReleaseDir}/obj/gen/cargo/target/*-linux-android*/release/libnode_crates.a")
-    if(NOT nodeCratesLibraries)
-        # Older Node.js builds put the Android triple directly under obj/gen.
-        file(GLOB nodeCratesLibraries "${nodeReleaseDir}/obj/gen/*-linux-android*/release/libnode_crates.a")
-    endif()
+    # Android is always cross compiled, so Node.js builds node_crates twice into
+    # the shared intermediate directory: once for the host tools and once for
+    # Android. Exclude both the legacy native path and the explicit host path
+    # introduced in Node.js v26.14.0 before selecting the target archive.
+    file(GLOB_RECURSE nodeCratesLibraries ${nodeReleaseDir}/obj/gen/libnode_crates.a)
+    list(FILTER nodeCratesLibraries EXCLUDE REGEX "/obj/gen/(release/|cargo/host/)")
 else()
     file(GLOB_RECURSE nodeCratesLibraries ${nodeReleaseDir}/obj/gen/libnode_crates.a)
 endif()
@@ -83,6 +83,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     list(APPEND importLibraries libffi libnode libuv)
 else()
     list(APPEND importLibraries ffi node uv)
+endif()
+# node_text_start
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if (CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "x86_64")
+        list(APPEND importLibraries node_text_start)
+    endif()
 endif()
 # zlib
 if(CMAKE_SYSTEM_NAME STREQUAL "Android")

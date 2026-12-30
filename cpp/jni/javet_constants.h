@@ -17,7 +17,8 @@
 
 #pragma once
 
-constexpr auto EMBEDDER_DATA_INDEX_V8_RUNTIME = 5;
+// V8's fixed embedder data array has five slots by default (indices 0-4).
+constexpr auto EMBEDDER_DATA_INDEX_V8_RUNTIME = 4;
 
 constexpr auto INDEX_SCOPE_TYPE = 0;
 constexpr auto INDEX_SCOPE_OBJECT = 1;
