@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GN cc_wrapper for Android x64 only. Leave host generators such as mksnapshot alone."""
+"""GN cc_wrapper for Android targets. Leave host generators such as mksnapshot alone."""
 
 import os
 import re
@@ -11,7 +11,7 @@ def command(args):
     result = []
     for index, arg in enumerate(args):
         if arg.startswith(('--target=', '-target=')) or (index and args[index - 1] in ('-target', '--target')):
-            match = re.fullmatch(r'((?:--?target=)?x86_64-(?:unknown-)?linux-android)\d*', arg)
+            match = re.fullmatch(r'((?:--?target=)?(?:x86_64|i686|aarch64|arm(?:v7a?)?)(?:-unknown)?-linux-android(?:eabi)?)\d*', arg)
             if match:
                 arg = match[1] + '26'
                 target = True

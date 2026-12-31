@@ -1,4 +1,4 @@
-"""Reject x86_64 Android V8 artifacts that cannot load on API 26."""
+"""Reject Android V8 artifacts that cannot load on API 26."""
 
 import re
 import subprocess
@@ -6,17 +6,26 @@ import sys
 from pathlib import Path
 
 
-def check(toolchain, library):
+TARGETS = {
+    'x86_64': ('X86-64', 'x86_64-linux-android'),
+    'x86': ('80386', 'i686-linux-android'),
+    'arm64-v8a': ('AArch64', 'aarch64-linux-android'),
+    'armeabi-v7a': ('ARM', 'arm-linux-androideabi'),
+}
+
+
+def check(toolchain, library, abi='x86_64'):
+    machine, triple = TARGETS[abi]
     readelf = toolchain / 'bin' / ('llvm-readelf.exe' if sys.platform == 'win32' else 'llvm-readelf')
-    stubs = toolchain / 'sysroot/usr/lib/x86_64-linux-android/26'
+    stubs = toolchain / 'sysroot/usr/lib' / triple / '26'
 
     def inspect(path, *options):
         return subprocess.check_output([str(readelf), '-W', *options, str(path)], text=True)
 
     errors = []
     header = inspect(library, '-h', '-l', '-d', '-r', '-x', '.note.android.ident')
-    if not re.search(r'Machine:.*X86-64', header, re.I):
-        errors.append('Not an x86_64 library')
+    if not re.search(r'Machine:.*\b' + machine + r'\b', header, re.I):
+        errors.append(f'Not a {abi} library')
     if f'Library soname: [{library.name}]' not in header:
         errors.append('Missing or mismatched SONAME')
     # Android note: namesz=8, descsz, type=1, "Android\0", little-endian API.
@@ -26,7 +35,7 @@ def check(toolchain, library):
         errors.append(f'Expected API 26 in .note.android.ident, got {api}')
     if re.search(r'^\s*TLS\s+', header, re.M):
         errors.append('Found PT_TLS segment')
-    relocations = set(re.findall(r'R_X86_64_(?:DTP|TPOFF|TLS|GOTTPOFF)\w*', header))
+    relocations = set(re.findall(r'R_(?:X86_64|386|AARCH64|ARM)_(?:DTP|TPOFF|TLS|GOTTPOFF)\w*', header))
     if relocations:
         errors.append('Native TLS relocations: ' + ', '.join(sorted(relocations)))
 
@@ -53,8 +62,8 @@ def check(toolchain, library):
                 errors.append(f'Unsupported import: {symbol}')
     if errors:
         raise SystemExit('\n'.join(errors))
-    print(f'{library.name}: x86_64, API 26, no native TLS, strong imports verified')
+    print(f'{library.name}: {abi}, API 26, no native TLS, strong imports verified')
 
 
 if __name__ == '__main__':
-    check(Path(sys.argv[1]), Path(sys.argv[2]))
+    check(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])

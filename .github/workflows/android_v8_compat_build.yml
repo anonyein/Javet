@@ -18,11 +18,24 @@ permissions:
   contents: read
 
 concurrency:
-  group: android_v8_compat_${{ github.ref }}
-  cancel-in-progress: true
+  group: android_v8_compat_matrix_${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  x64-i18n:
+  build:
+    name: API 26 ${{ matrix.arch }} ${{ matrix.flavor }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm, arm64, x86, x86_64]
+        flavor: [i18n, non-i18n]
+        # The first push extends the already running x64 I18n build (run 52990884478).
+        exclude: ${{ fromJSON(github.event.before == '27147184753929851230da0c396e932f5a5baa9e' && '[{"arch":"x86_64","flavor":"i18n"}]' || '[]') }}
+        include:
+          - {arch: arm, abi: armeabi-v7a, cpu: arm, rust: armv7-linux-androideabi}
+          - {arch: arm64, abi: arm64-v8a, cpu: arm64, rust: aarch64-linux-android}
+          - {arch: x86, abi: x86, cpu: ia32, rust: i686-linux-android}
+          - {arch: x86_64, abi: x86_64, cpu: x64, rust: x86_64-linux-android}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -30,7 +43,8 @@ jobs:
       JAVET_V8_VERSION: ${{ inputs.v8_version || '16.0.141.32' }}
       TEMPORAL_VERSION: '0.2.3'
       JAVET_V8_COMPAT_API: '26'
-      OUT: out.gn.android.i18n/x64.release
+      OUT: out.gn.android.${{ matrix.flavor }}/${{ matrix.cpu }}.release
+      SO_NAME: libjavet-v8-android${{ matrix.flavor == 'i18n' && '-i18n' || '' }}.v.6.0.6.so
     steps:
       - uses: jlumbroso/free-disk-space@main
         with:
@@ -49,7 +63,7 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          target: x86_64-linux-android
+          target: ${{ matrix.rust }}
       - uses: nttld/setup-ndk@v1
         id: ndk
         with:
@@ -104,13 +118,13 @@ jobs:
           sed -i 's/max\.value_or({})/max.value_or(uint8_t{})/' src/compiler/turboshaft/wasm-shuffle-reducer.cc
           sed -i 's/__attribute__((tls_model(V8_TLS_MODEL)))/ /g' src/execution/isolate.h src/heap/local-heap.h
           mkdir -p "$OUT"
-          cp "$GITHUB_WORKSPACE/scripts/v8/gn/android-x86_64-i18n-args.gn" "$OUT/args.gn"
+          cp "$GITHUB_WORKSPACE/scripts/v8/gn/android-${{ matrix.arch }}-${{ matrix.flavor }}-args.gn" "$OUT/args.gn"
           wrapper="$GITHUB_WORKSPACE/scripts/python/android_v8_compat_cc.py"
           chmod +x "$wrapper"
           printf '\ncc_wrapper = "%s"\n' "$wrapper" >> "$OUT/args.gn"
           gn gen "$OUT"
           ninja -C "$OUT" -t commands v8_monolith > "$RUNNER_TEMP/commands.txt"
-          grep -m1 -E 'android_v8_compat_cc\.py .*x86_64-(unknown-)?linux-android' "$RUNNER_TEMP/commands.txt" > "$RUNNER_TEMP/first-cc.txt"
+          grep -m1 -E 'android_v8_compat_cc\.py .*linux-android' "$RUNNER_TEMP/commands.txt" > "$RUNNER_TEMP/first-cc.txt"
           head -c 500 "$RUNNER_TEMP/first-cc.txt"
           : > "$JAVET_CC_MARKER"
           ninja -C "$OUT" v8_monolith
@@ -122,8 +136,8 @@ jobs:
           git clone --depth=1 --branch "v$TEMPORAL_VERSION" https://github.com/boa-dev/temporal.git
           cd temporal
           deno run --allow-all "$GITHUB_WORKSPACE/scripts/deno/patch_v8_temporal.ts" -p ./
-          cargo build --release --target x86_64-linux-android --package temporal_capi --features compiled_data,zoneinfo64
-          cp target/x86_64-linux-android/release/libtemporal_capi.a "../google/v8/$OUT/obj/"
+          cargo build --release --target ${{ matrix.rust }} --package temporal_capi --features compiled_data,zoneinfo64
+          cp target/${{ matrix.rust }}/release/libtemporal_capi.a "../google/v8/$OUT/obj/"
       - uses: actions/setup-java@v5
         with:
           distribution: corretto
@@ -133,13 +147,19 @@ jobs:
           cmake-version: '4.2.x'
       - name: Build Javet JNI
         working-directory: cpp
-        run: deno run build --os android --arch x86_64 --v8-dir "$RUNNER_TEMP/google/v8" --android-ndk "$NDK" --i18n
+        run: deno run build --os android --arch ${{ matrix.arch }} --v8-dir "$RUNNER_TEMP/google/v8" --android-ndk "$NDK" ${{ matrix.flavor == 'i18n' && '--i18n' || '' }}
       - name: Check Android 26 compatibility before upload
         run: |
           python3 scripts/python/check_android_v8_compat.py "$NDK/toolchains/llvm/prebuilt/linux-x86_64" \
-            "android/javet-android/src/main/jniLibs/x86_64/libjavet-v8-android-i18n.v.$JAVET_VERSION.so"
+            "android/javet-android/src/main/jniLibs/${{ matrix.abi }}/$SO_NAME" ${{ matrix.abi }}
       - uses: actions/upload-artifact@v6
         with:
-          name: javet-android-v8-x86_64-${{ env.JAVET_VERSION }}-i18n-compat-api26-v8-${{ env.JAVET_V8_VERSION }}
-          path: android/javet-android/src/main/jniLibs/x86_64/libjavet-v8-android-i18n.v.${{ env.JAVET_VERSION }}.so
+          name: javet-android-v8-${{ matrix.arch }}-${{ env.JAVET_VERSION }}-${{ matrix.flavor }}-compat-api26-v8-${{ env.JAVET_V8_VERSION }}
+          path: android/javet-android/src/main/jniLibs/${{ matrix.abi }}/${{ env.SO_NAME }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: matrix.arch == 'arm64' && matrix.flavor == 'i18n'
+        with:
+          name: icu-v8-compat-api26-${{ env.JAVET_V8_VERSION }}
+          path: ${{ runner.temp }}/google/v8/third_party/icu/android/*.dat
           if-no-files-found: error
