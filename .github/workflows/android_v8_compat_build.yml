@@ -1,0 +1,165 @@
+name: Android V8 compatibility experiment (API 26)
+
+on:
+  push:
+    branches: [experiment/android-v8-api26]
+  workflow_dispatch:
+    inputs:
+      v8_version:
+        description: V8 version (match the application's JSRuntimeType)
+        type: choice
+        required: true
+        default: '16.0.141.32'
+        options:
+          - '16.0.141.32'
+          - '16.0.141.27'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android_v8_compat_matrix_${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: API 26 ${{ matrix.arch }} ${{ matrix.flavor }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm, arm64, x86, x86_64]
+        flavor: [i18n, non-i18n]
+        # The first push extends the already running x64 I18n build (run 52990884478).
+        exclude: ${{ fromJSON(github.event.before == '27147184753929851230da0c396e932f5a5baa9e' && '[{"arch":"x86_64","flavor":"i18n"}]' || '[]') }}
+        include:
+          - {arch: arm, abi: armeabi-v7a, cpu: arm, rust: armv7-linux-androideabi}
+          - {arch: arm64, abi: arm64-v8a, cpu: arm64, rust: aarch64-linux-android}
+          - {arch: x86, abi: x86, cpu: ia32, rust: i686-linux-android}
+          - {arch: x86_64, abi: x86_64, cpu: x64, rust: x86_64-linux-android}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      JAVET_VERSION: '6.0.6'
+      JAVET_V8_VERSION: ${{ inputs.v8_version || '16.0.141.32' }}
+      TEMPORAL_VERSION: '0.2.3'
+      JAVET_V8_COMPAT_API: '26'
+      OUT: out.gn.android.${{ matrix.flavor }}/${{ matrix.cpu }}.release
+      SO_NAME: libjavet-v8-android${{ matrix.flavor == 'i18n' && '-i18n' || '' }}.v.6.0.6.so
+    steps:
+      - uses: jlumbroso/free-disk-space@main
+        with:
+          android: true
+          dotnet: true
+          haskell: true
+          docker-images: true
+          large-packages: true
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          target: ${{ matrix.rust }}
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r30
+          local-cache: false
+      - name: Prepare build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib g++-multilib
+          python3 scripts/python/patch_await_deep.py
+          echo "NDK=${{ steps.ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+          echo "JAVET_CC_MARKER=$RUNNER_TEMP/android-cc.log" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/google/depot_tools" >> "$GITHUB_PATH"
+      - name: Verify target API, TLS code generation and ELF checks
+        run: |
+          tools="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          cd "$RUNNER_TEMP"
+          cat > probe.c <<'EOF'
+          #if __ANDROID_API__ != 26
+          #error Wrong Android target
+          #endif
+          static _Thread_local int x;
+          int next_value(void) { return ++x; }
+          EOF
+          python3 "$GITHUB_WORKSPACE/scripts/python/android_v8_compat_cc.py" "$tools/bin/clang" \
+            --target=x86_64-linux-android29 -fno-emulated-tls -fPIC -shared probe.c -Wl,-soname,probe.so -o probe.so
+          python3 "$GITHUB_WORKSPACE/scripts/python/check_android_v8_compat.py" "$tools" probe.so
+          "$tools/bin/clang" --target=x86_64-linux-android26 -fno-emulated-tls -fPIC -c probe.c -o native.o
+          "$tools/bin/clang" --target=x86_64-linux-android29 -shared native.o -Wl,-soname,native.so -o native.so
+          if python3 "$GITHUB_WORKSPACE/scripts/python/check_android_v8_compat.py" "$tools" native.so 2> native.log; then
+            echo '::error::Native TLS escaped detection'
+            exit 1
+          fi
+          grep 'Found PT_TLS' native.log
+      - name: Build V8 monolith with Android API 26 and emulated TLS
+        run: |
+          mkdir -p "$RUNNER_TEMP/google"
+          cd "$RUNNER_TEMP/google"
+          git clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
+          (cd depot_tools && ./ensure_bootstrap)
+          fetch --no-history v8
+          cd v8
+          git fetch origin "refs/tags/$JAVET_V8_VERSION" --depth=1
+          revision=$(git rev-parse 'FETCH_HEAD^{commit}')
+          git checkout --detach "$revision"
+          ./build/install-build-deps.sh
+          echo 'target_os = ["android"]' >> ../.gclient
+          (cd .. && gclient sync -D --no-history --revision "v8@$revision")
+          test "$(git rev-parse HEAD)" = "$revision"
+          mv third_party/android_toolchain/ndk third_party/android_toolchain/ndk.bak
+          ln -s "$NDK" third_party/android_toolchain/ndk
+          sed -i 's/max\.value_or({})/max.value_or(uint8_t{})/' src/compiler/turboshaft/wasm-shuffle-reducer.cc
+          sed -i 's/__attribute__((tls_model(V8_TLS_MODEL)))/ /g' src/execution/isolate.h src/heap/local-heap.h
+          mkdir -p "$OUT"
+          cp "$GITHUB_WORKSPACE/scripts/v8/gn/android-${{ matrix.arch }}-${{ matrix.flavor }}-args.gn" "$OUT/args.gn"
+          wrapper="$GITHUB_WORKSPACE/scripts/python/android_v8_compat_cc.py"
+          chmod +x "$wrapper"
+          printf '\ncc_wrapper = "%s"\n' "$wrapper" >> "$OUT/args.gn"
+          gn gen "$OUT"
+          ninja -C "$OUT" -t commands v8_monolith > "$RUNNER_TEMP/commands.txt"
+          grep -m1 -E 'android_v8_compat_cc\.py .*linux-android' "$RUNNER_TEMP/commands.txt" > "$RUNNER_TEMP/first-cc.txt"
+          head -c 500 "$RUNNER_TEMP/first-cc.txt"
+          : > "$JAVET_CC_MARKER"
+          ninja -C "$OUT" v8_monolith
+          test -s "$JAVET_CC_MARKER" || { echo '::error::No Android V8 compile commands matched'; exit 1; }
+          wc -l "$JAVET_CC_MARKER"
+      - name: Build Temporal CAPI
+        run: |
+          cd "$RUNNER_TEMP"
+          git clone --depth=1 --branch "v$TEMPORAL_VERSION" https://github.com/boa-dev/temporal.git
+          cd temporal
+          deno run --allow-all "$GITHUB_WORKSPACE/scripts/deno/patch_v8_temporal.ts" -p ./
+          cargo build --release --target ${{ matrix.rust }} --package temporal_capi --features compiled_data,zoneinfo64
+          cp target/${{ matrix.rust }}/release/libtemporal_capi.a "../google/v8/$OUT/obj/"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: corretto
+          java-version: '11'
+      - uses: jwlawson/actions-setup-cmake@v2.2
+        with:
+          cmake-version: '4.2.x'
+      - name: Build Javet JNI
+        working-directory: cpp
+        run: deno run build --os android --arch ${{ matrix.arch }} --v8-dir "$RUNNER_TEMP/google/v8" --android-ndk "$NDK" ${{ matrix.flavor == 'i18n' && '--i18n' || '' }}
+      - name: Check Android 26 compatibility before upload
+        run: |
+          python3 scripts/python/check_android_v8_compat.py "$NDK/toolchains/llvm/prebuilt/linux-x86_64" \
+            "android/javet-android/src/main/jniLibs/${{ matrix.abi }}/$SO_NAME" ${{ matrix.abi }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: javet-android-v8-${{ matrix.arch }}-${{ env.JAVET_VERSION }}-${{ matrix.flavor }}-compat-api26-v8-${{ env.JAVET_V8_VERSION }}
+          path: android/javet-android/src/main/jniLibs/${{ matrix.abi }}/${{ env.SO_NAME }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: matrix.arch == 'arm64' && matrix.flavor == 'i18n'
+        with:
+          name: icu-v8-compat-api26-${{ env.JAVET_V8_VERSION }}
+          path: ${{ runner.temp }}/google/v8/third_party/icu/android/*.dat
+          if-no-files-found: error

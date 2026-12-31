@@ -6,10 +6,12 @@ concurrency:
 
 on:
   push:
+    branches-ignore: [experiment/android-v8-api26]
   workflow_dispatch:
 
 env:
   JAVET_V8_VERSION: 16.0.141.32
+  JAVET_V8_COMPAT_API: '26'
   JAVET_VERSION: 6.0.6
   TEMPORAL_VERSION: 0.2.3
   ROOT: /home/runner/work/Javet
@@ -122,6 +124,7 @@ jobs:
       - name: Setup Path
         run: |
           echo "${{ env.ROOT }}/google/depot_tools" >> $GITHUB_PATH
+          echo "JAVET_CC_MARKER=$RUNNER_TEMP/android-cc.log" >> "$GITHUB_ENV"
 
       # ---------- 构建 V8：浅克隆 + 只抓一个标签 ----------
       - name: Build V8
@@ -137,21 +140,29 @@ jobs:
           fetch --no-history v8
           cd v8
           git fetch origin refs/tags/${{ env.JAVET_V8_VERSION }} --depth=1
-          git checkout FETCH_HEAD
+          revision=$(git rev-parse 'FETCH_HEAD^{commit}')
+          git checkout --detach "$revision"
           ./build/install-build-deps.sh
           cd ..
           echo 'target_os = ["android"]' >> .gclient
-          gclient sync -D --no-history
+          gclient sync -D --no-history --revision "v8@$revision"
           cd v8
+          test "$(git rev-parse HEAD)" = "$revision"
           mv third_party/android_toolchain/ndk third_party/android_toolchain/ndk.bak
           ln -s ${{ steps.setup-ndk.outputs.ndk-path }} third_party/android_toolchain/ndk
           sed -i 's/max\.value_or({})/max.value_or(uint8_t{})/' src/compiler/turboshaft/wasm-shuffle-reducer.cc
           sed -i 's/__attribute__((tls_model(V8_TLS_MODEL)))/ /g' src/execution/isolate.h
           sed -i 's/__attribute__((tls_model(V8_TLS_MODEL)))/ /g' src/heap/local-heap.h
-          mkdir -p out.gn.android.${{ matrix.i18n_name }}/${{ matrix.v8_release }}.release
-          cp ../../Javet/scripts/v8/gn/android-${{ matrix.android_arch }}-${{ matrix.i18n_name }}-args.gn out.gn.android.${{ matrix.i18n_name }}/${{ matrix.v8_release }}.release/args.gn
-          gn gen out.gn.android.${{ matrix.i18n_name }}/${{ matrix.v8_release }}.release
-          ninja -C out.gn.android.${{ matrix.i18n_name }}/${{ matrix.v8_release }}.release v8_monolith
+          out=out.gn.android.${{ matrix.i18n_name }}/${{ matrix.v8_release }}.release
+          mkdir -p "$out"
+          cp "$GITHUB_WORKSPACE/scripts/v8/gn/android-${{ matrix.android_arch }}-${{ matrix.i18n_name }}-args.gn" "$out/args.gn"
+          wrapper="$GITHUB_WORKSPACE/scripts/python/android_v8_compat_cc.py"
+          chmod +x "$wrapper"
+          printf '\ncc_wrapper = "%s"\n' "$wrapper" >> "$out/args.gn"
+          gn gen "$out"
+          : > "$JAVET_CC_MARKER"
+          ninja -C "$out" v8_monolith
+          test -s "$JAVET_CC_MARKER" || { echo '::error::No Android V8 compile commands matched'; exit 1; }
 
       - name: Build Temporal CAPI
         run: |
@@ -184,6 +195,14 @@ jobs:
         run: |
           cd ${{ env.ROOT }}/Javet/cpp
           deno run build --os android --arch ${{ matrix.android_arch }} --v8-dir ${{ env.ROOT }}/google/v8 --android-ndk ${{ steps.setup-ndk.outputs.ndk-path }} ${{ matrix.i18n_flag }}
+
+      - name: Verify API 26 compatibility before packaging
+        env:
+          SO_NAME: libjavet-v8-android${{ matrix.i18n_name == 'i18n' && '-i18n' || '' }}.v.${{ env.JAVET_VERSION }}.so
+        run: |
+          python3 scripts/python/check_android_v8_compat.py \
+            "${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64" \
+            "android/javet-android/src/main/jniLibs/${{ matrix.android_abi }}/$SO_NAME" "${{ matrix.android_abi }}"
 
       - name: Upload the Artifact
         uses: actions/upload-artifact@v6
