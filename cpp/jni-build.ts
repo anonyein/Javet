@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2026. caoccao.com Sam Cao
+ * Copyright (c) 2021-2027. caoccao.com Sam Cao
  * All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -510,6 +510,9 @@ async function buildMacOS(config: BuildConfig): Promise<boolean> {
       /^\/System\/Library\/Frameworks\/Security\.framework\/Versions\/\w+\/Security$/,
       /^\/usr\/lib\/libSystem\.\w+\.dylib$/,
     ];
+    if (config.v8Dir) {
+      permittedDeps.push(/^\/usr\/lib\/libc\+\+abi\.dylib$/);
+    }
     const unexpectedDeps: string[] = [];
     for (const line of depLines) {
       const trimmed = line.trim();

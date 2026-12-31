@@ -1,4 +1,4 @@
-# Copyright (c) 2021-2026. caoccao.com Sam Cao
+# Copyright (c) 2021-2027. caoccao.com Sam Cao
 # All rights reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,7 +19,7 @@
 # Based on .github/workflows/android_v8_build.yml
 
 ARG ANDROID_NDK_VERSION=r30
-ARG JAVET_V8_VERSION=16.0.141.27
+ARG JAVET_V8_VERSION=16.0.141.32
 ARG TEMPORAL_VERSION=0.2.3
 
 # V8 and Javet cross compile Android on x86_64 Linux only.

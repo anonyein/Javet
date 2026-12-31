@@ -1,4 +1,4 @@
-# Copyright (c) 2021-2026. caoccao.com Sam Cao
+# Copyright (c) 2021-2027. caoccao.com Sam Cao
 # All rights reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,7 +20,7 @@
 
 # Build arguments
 ARG JAVET_NODE_VERSION=26.15.1
-ARG JAVET_V8_VERSION=16.0.141.27
+ARG JAVET_V8_VERSION=16.0.141.32
 ARG JAVET_VERSION=6.0.6
 ARG TEMPORAL_VERSION=0.2.3
 
