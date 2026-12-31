@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 360
     env:
       JAVET_VERSION: '6.0.6'
-      JAVET_V8_VERSION: ${{ inputs.v8_version || '16.0.141.27' }}
+      JAVET_V8_VERSION: ${{ inputs.v8_version || '16.0.141.32' }}
       TEMPORAL_VERSION: '0.2.3'
       JAVET_V8_COMPAT_API: '26'
       OUT: out.gn.android.i18n/x64.release
